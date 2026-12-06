@@ -131,6 +131,16 @@ pub(crate) enum CliError {
     TransactionFailed { action: String, status: String },
 
     #[error(
+        "{action} transaction {transaction_id} was submitted, but confirmation failed: {source}"
+    )]
+    TransactionUnconfirmed {
+        action: String,
+        transaction_id: String,
+        #[source]
+        source: arch_sdk::ArchError,
+    },
+
+    #[error(
         "program {program_base58} ({program_hex}) was deployed, but IDL publication failed: {source}"
     )]
     IdlAfterDeployment {

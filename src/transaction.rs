@@ -1,5 +1,5 @@
 use arch_sdk::{
-    RuntimeTransaction, Status,
+    ArchError, RuntimeTransaction, Status,
     arch_program::{hash::Hash, instruction::Instruction, pubkey::Pubkey, sanitized::ArchMessage},
     blocking::ArchRpcClient,
 };
@@ -24,14 +24,29 @@ pub(crate) fn send_and_confirm(
     );
     let transaction = sign_transaction(message, signers)?;
     let transaction_id = client.send_transaction(transaction)?;
-    let processed = client.wait_for_processed_transaction(&transaction_id)?;
-    if processed.status != Status::Processed {
-        return Err(CliError::TransactionFailed {
-            action,
-            status: format!("{:?}", processed.status),
-        });
-    }
+    let processed = client
+        .wait_for_processed_transaction(&transaction_id)
+        .map_err(|error| confirmation_error(&action, &transaction_id, error))?;
+    check_status(&action, &transaction_id, &processed.status)?;
     Ok(transaction_id)
+}
+
+fn check_status(action: &str, transaction_id: &Hash, status: &Status) -> Result<()> {
+    if *status == Status::Processed {
+        return Ok(());
+    }
+    Err(CliError::TransactionFailed {
+        action: format!("{action} ({transaction_id})"),
+        status: format!("{status:?}"),
+    })
+}
+
+fn confirmation_error(action: &str, transaction_id: &Hash, error: ArchError) -> CliError {
+    CliError::TransactionUnconfirmed {
+        action: action.to_string(),
+        transaction_id: transaction_id.to_string(),
+        source: error,
+    }
 }
 
 fn sign_transaction(
@@ -127,5 +142,26 @@ mod tests {
         );
 
         assert!(sign_transaction(message, &[]).is_err());
+    }
+
+    #[test]
+    fn failed_status_reports_the_transaction_id() {
+        let transaction_id = Hash::from([3; 32]);
+        assert!(check_status("test", &transaction_id, &Status::Processed).is_ok());
+        let message = check_status("test", &transaction_id, &Status::Failed("boom".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains(&transaction_id.to_string()));
+        assert!(message.contains("boom"));
+    }
+
+    #[test]
+    fn confirmation_failure_reports_the_submitted_transaction_id() {
+        let transaction_id = Hash::from([3; 32]);
+        let error = ArchError::NetworkError("down".into());
+        let message = confirmation_error("test", &transaction_id, error).to_string();
+        assert!(message.contains(&transaction_id.to_string()));
+        assert!(message.contains("submitted"));
+        assert!(message.contains("down"));
     }
 }
