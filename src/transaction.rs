@@ -2,7 +2,9 @@ use arch_sdk::{
     RuntimeTransaction, Status,
     arch_program::{hash::Hash, instruction::Instruction, pubkey::Pubkey, sanitized::ArchMessage},
     blocking::ArchRpcClient,
+    build_and_sign_transaction,
 };
+use bitcoin::key::Keypair;
 
 use crate::{
     arch_signer::ArchSigner,
@@ -23,11 +25,34 @@ pub(crate) fn send_and_confirm(
         client.get_best_finalized_block_hash()?,
     );
     let transaction = sign_transaction(message, signers)?;
+    submit(client, &action, transaction)
+}
+
+pub(crate) fn send_with_keypairs(
+    client: &ArchRpcClient,
+    action: impl Into<String>,
+    instructions: Vec<Instruction>,
+    payer: Pubkey,
+    signers: Vec<Keypair>,
+) -> Result<Hash> {
+    let action = action.into();
+    let message = ArchMessage::new(
+        &instructions,
+        Some(payer),
+        client.get_best_finalized_block_hash()?,
+    );
+    let transaction = build_and_sign_transaction(message, signers, client.config.network)?;
+    let id = submit(client, &action, transaction)?;
+    println!("  {action}: {id}");
+    Ok(id)
+}
+
+fn submit(client: &ArchRpcClient, action: &str, transaction: RuntimeTransaction) -> Result<Hash> {
     let transaction_id = client.send_transaction(transaction)?;
     let processed = client.wait_for_processed_transaction(&transaction_id)?;
     if processed.status != Status::Processed {
         return Err(CliError::TransactionFailed {
-            action,
+            action: action.to_string(),
             status: format!("{:?}", processed.status),
         });
     }

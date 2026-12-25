@@ -12,9 +12,6 @@ pub(crate) enum CliError {
     #[error("{label} is not a readable file: {path}")]
     InputNotFile { label: &'static str, path: PathBuf },
 
-    #[error("{label} path is not valid UTF-8: {path}")]
-    NonUtf8Path { label: &'static str, path: PathBuf },
-
     #[error("failed to read {label} {path}: {source}")]
     ReadInput {
         label: &'static str,
@@ -116,7 +113,7 @@ pub(crate) enum CliError {
     IdlPayloadTooLarge { bytes: usize },
 
     #[error("program deployment failed: {0}")]
-    ProgramDeploy(#[from] arch_sdk::ProgramDeployerError),
+    ProgramDeploy(String),
 
     #[error("Arch RPC operation failed: {0}")]
     ArchRpc(#[from] arch_sdk::ArchError),

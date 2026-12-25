@@ -1,5 +1,6 @@
 //! IDL publication against a scripted local RPC server; no chain or real keys.
 use arch_sdk::RuntimeTransaction;
+use arch_sdk::arch_program::{hash::Hash, sanitized::ArchMessage};
 use bitcoin::secp256k1::{Secp256k1, SecretKey};
 use serde_json::json;
 
