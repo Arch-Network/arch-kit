@@ -45,8 +45,8 @@ Every published version also has a prebuilt binary on its GitHub release
 from the release notes:
 
 ```bash
-ARCH_KIT_VERSION=0.1.9
-ARCH_KIT_SHA256=<SHA-256 from the v0.1.9 release notes>
+ARCH_KIT_VERSION=0.1.10
+ARCH_KIT_SHA256=<SHA-256 from the v0.1.10 release notes>
 name="arch-kit-${ARCH_KIT_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
 curl -fsSLO "https://github.com/Arch-Network/arch-kit/releases/download/v${ARCH_KIT_VERSION}/${name}"
 echo "${ARCH_KIT_SHA256}  ${name}" | sha256sum -c -
@@ -63,7 +63,7 @@ with the reusable workflow:
 ```yaml
 jobs:
   deploy:
-    uses: Arch-Network/arch-kit/.github/workflows/deploy-program.yml@v0.1.9
+    uses: Arch-Network/arch-kit/.github/workflows/deploy-program.yml@v0.1.10
     with:
       program-path: program
       bitcoin-network: testnet
