@@ -436,7 +436,46 @@ arch-kit deploy \
 Key files may contain a secp256k1 secret-key string or an SDK-compatible JSON
 byte array.
 
-Useful deployment options:
+### Atomic program upgrades
+
+Run the same command with the replacement ELF and the original keys. For an
+executable program, `arch-kit deploy` uploads the new bytes to a separate loader
+account. It temporarily gives a one-time signer control of that buffer, verifies
+the bytes, and checks that the live program has not changed during upload. One
+transaction returns buffer control to the upgrade authority, retracts the live
+program, funds any growth and activates the replacement from the buffer.
+The program ID and upgrade authority stay the same.
+
+An interrupted upload or rejected activation leaves the previous program
+executable. There is no fallback to a standalone retraction. If the RPC loses
+the activation response, check the live program before retrying. Repeating a
+successful deployment with the same ELF skips the upload. Serialize upgrades
+for each program, since a state check cannot rule out another upgrade landing
+after the check.
+
+Budget for upload and activation fees, enough rent for a full staging copy
+and any rent increase on the program. The loader on validator v0.13.1 clears
+the buffer data after activation but retains its lamports. The CLI derives
+buffer keys from the authority key and program ID, so subsequent upgrades reuse
+that balance without another key file. If the process dies while a buffer is
+sealed, its funds can remain locked. The CLI skips such buffers and checks
+up to 16 slots.
+
+New programs and already retracted accounts have no running version to
+preserve. The CLI uploads directly to these accounts before activation.
+Optional IDL publication runs separately after the program is live.
+
+To test upgrades on a disposable regtest validator with a faucet at
+`http://127.0.0.1:9102`, supply two different valid SBF binaries. The test
+generates local keys and exercises initial deployment, a rejected upgrade,
+replacement, an unchanged ELF and the reverse upgrade.
+
+```sh
+ARCH_KIT_OLD_ELF=/path/to/old.so ARCH_KIT_NEW_ELF=/path/to/new.so \
+  cargo test --locked --test atomic_deploy -- --ignored --nocapture
+```
+
+### Deployment options
 
 - `--expect-program-id <PUBKEY>` checks that `--program-key` derives the expected
   program ID before faucet funding or deployment. Accepts Base58 or 64-character

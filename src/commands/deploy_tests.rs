@@ -1,5 +1,8 @@
 //! Account preparation against a local JSON-RPC server; no chain or real keys.
-use arch_sdk::{AccountInfo, RuntimeTransaction, arch_program::hash::Hash};
+use arch_sdk::{
+    AccountInfo, RuntimeTransaction,
+    arch_program::{hash::Hash, sanitized::ArchMessage},
+};
 use bitcoin::secp256k1::{Secp256k1, SecretKey};
 use serde_json::{Value, json};
 
@@ -45,7 +48,10 @@ fn assignment_replies(status: Value) -> Vec<(&'static str, Value)> {
 
 fn run_rpc(replies: Vec<(&'static str, Value)>) -> (Result<()>, Vec<Value>) {
     crate::test_rpc::run(replies, |config| {
-        prepare_program_account(config, keypair(1), keypair(2))
+        let client = ArchRpcClient::new(config);
+        let program = Pubkey::from_slice(&keypair(1).x_only_public_key().0.serialize());
+        let existing = read_program_account(&client, program)?;
+        prepare_program_account(&client, keypair(1), keypair(2), existing).map(|_| ())
     })
 }
 
@@ -133,7 +139,9 @@ fn unchanged_owner_after_processed_assignment_stops_deployment() {
 
 #[test]
 fn program_cannot_also_pay_deployment_fees() {
-    let result = prepare_program_account(&Config::localnet(), keypair(1), keypair(1));
+    let (_directory, mut args) = deployment_args(None);
+    args.authority = args.program_key.clone();
+    let (result, _) = crate::test_rpc::run(vec![], |config| run(config, args));
     assert!(result.unwrap_err().to_string().contains("different keys"));
 }
 
@@ -255,7 +263,13 @@ fn check_authority_funding(network: bitcoin::Network) {
             signatures: vec![],
             message: ArchMessage::new(&[], None, Hash::from([0; 32])),
         });
-        let mut replies = vec![read_balance(starting_balance)];
+        let mut replies = vec![
+            (
+                "read_account_info",
+                json!({"error":{"code":404,"message":"Account not found"}}),
+            ),
+            read_balance(starting_balance),
+        ];
         for index in 0..grants {
             let balance = starting_balance + index * 1_000_000;
             replies.extend([
@@ -267,7 +281,7 @@ fn check_authority_funding(network: bitcoin::Network) {
             ]);
         }
         replies.push((
-            "read_account_info",
+            "get_best_finalized_block_hash",
             json!({"error": {"code": -32603, "message": "stop before deployment"}}),
         ));
         let (result, requests) = crate::test_rpc::run(replies, |config| {
@@ -290,5 +304,89 @@ fn check_authority_funding(network: bitcoin::Network) {
                 .count(),
             grants as usize
         );
+    }
+}
+
+fn deployed(authority: Keypair, elf: &[u8]) -> AccountInfo {
+    let mut live = account(BPF_LOADER_ID);
+    live.is_executable = true;
+    live.data
+        .extend(authority.x_only_public_key().0.serialize());
+    live.data.extend(1_u64.to_le_bytes());
+    live.data.extend(elf);
+    live
+}
+
+#[test]
+fn identical_program_skips_funding_and_all_writes() {
+    let (_dir, mut args) = deployment_args(None);
+    args.fund_authority = true;
+    let live = deployed(keypair(2), &std::fs::read(&args.elf).unwrap());
+    let (result, requests) = crate::test_rpc::run(
+        vec![("read_account_info", json!({"result":live}))],
+        |config| run(config, args),
+    );
+    result.unwrap();
+    assert_eq!(requests.len(), 1);
+}
+
+#[test]
+fn wrong_authority_finalized_or_malformed_header_stops_before_funding() {
+    let live = deployed(keypair(2), b"old");
+    let mut finalized = live.clone();
+    finalized.data[32] = 2;
+    let mut truncated = live;
+    truncated.data.truncate(39);
+    for invalid in [deployed(keypair(3), b"old"), finalized, truncated] {
+        let (_dir, mut args) = deployment_args(None);
+        args.fund_authority = true;
+        let (result, requests) = crate::test_rpc::run(
+            vec![("read_account_info", json!({"result":invalid}))],
+            |config| run(config, args),
+        );
+        assert!(matches!(result, Err(CliError::ProgramDeploy(_))));
+        assert_eq!(requests.len(), 1);
+    }
+}
+
+#[test]
+fn failed_buffer_write_never_submits_a_retract() {
+    let (_dir, args) = deployment_args(None);
+    std::fs::write(&args.elf, b"new").unwrap();
+    let program = Pubkey::from_slice(&keypair(1).x_only_public_key().0.serialize());
+    let mut replies = vec![
+        (
+            "read_account_info",
+            json!({"result":deployed(keypair(2),b"old")}),
+        ),
+        (
+            "read_account_info",
+            json!({"error":{"code":404,"message":"Account not found"}}),
+        ),
+    ];
+    replies.extend(
+        assignment_replies(json!({"type":"processed"}))
+            .into_iter()
+            .skip(1),
+    );
+    replies.extend([
+        (
+            "get_best_finalized_block_hash",
+            json!({"result":"00".repeat(32)}),
+        ),
+        ("send_transactions", json!({"result":["22".repeat(32)]})),
+        (
+            "get_processed_transaction",
+            processed(json!({"type":"failed","message":"write rejected"})),
+        ),
+    ]);
+    let (result, requests) = crate::test_rpc::run(replies, |config| run(config, args));
+    assert!(matches!(result, Err(CliError::TransactionFailed { .. })));
+    let setup: RuntimeTransaction = serde_json::from_value(requests[3]["params"].clone()).unwrap();
+    let write: RuntimeTransaction =
+        serde_json::from_value(requests[6]["params"][0].clone()).unwrap();
+    for tx in [setup, write] {
+        assert!(!tx.message.account_keys.contains(&program));
+        tx.verify_sigs(bitcoin::Network::Bitcoin).unwrap();
     }
 }

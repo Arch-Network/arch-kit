@@ -5,13 +5,13 @@ use std::{
 };
 
 use arch_sdk::{
-    AccountInfo, ArchError, Config, Status,
+    AccountInfo, ArchError, Config,
     arch_program::{
-        account::AccountMeta, hash::Hash, instruction::Instruction, pubkey::Pubkey,
-        rent::minimum_rent, sanitized::ArchMessage, system_instruction,
+        account::AccountMeta, instruction::Instruction, pubkey::Pubkey, rent::minimum_rent,
+        system_instruction,
     },
     blocking::ArchRpcClient,
-    build_and_sign_transaction, generate_new_keypair,
+    generate_new_keypair,
 };
 use bitcoin::key::Keypair;
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::{
     error::{CliError, Result},
     keys::pubkey_hex,
+    transaction::send_with_keypairs as send,
 };
 
 const IDL_IX_TAG_LE: [u8; 8] = [0x40, 0xf4, 0xbc, 0x78, 0xa7, 0xe9, 0x69, 0x0a];
@@ -538,32 +539,6 @@ fn write_chunks(
         )?;
     }
     Ok(())
-}
-
-fn send(
-    client: &ArchRpcClient,
-    action: impl Into<String>,
-    instructions: Vec<Instruction>,
-    payer: Pubkey,
-    signers: Vec<Keypair>,
-) -> Result<Hash> {
-    let action = action.into();
-    let message = ArchMessage::new(
-        &instructions,
-        Some(payer),
-        client.get_best_finalized_block_hash()?,
-    );
-    let transaction = build_and_sign_transaction(message, signers, client.config.network)?;
-    let transaction_id = client.send_transaction(transaction)?;
-    let processed = client.wait_for_processed_transaction(&transaction_id)?;
-    if processed.status != Status::Processed {
-        return Err(CliError::TransactionFailed {
-            action,
-            status: format!("{:?}", processed.status),
-        });
-    }
-    println!("  {action}: {transaction_id}");
-    Ok(transaction_id)
 }
 
 fn verify_published(
